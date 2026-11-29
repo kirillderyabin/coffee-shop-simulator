@@ -1,6 +1,14 @@
 """Симулятор кофейни: закупка ингредиентов и приготовление напитков."""
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, fields
+import json
+import os
+from pathlib import Path
+import tempfile
+
+
+SAVE_PATH = Path(__file__).resolve().parent / "saves" / "progress.json"
+SAVE_VERSION = 1
 
 
 @dataclass(frozen=True)
@@ -123,7 +131,7 @@ class CoffeeShop:
         if not self.receipts:
             print("История продаж пуста. Пока нет успешно обслуженных заказов.")
             return
-        print("\nИстория успешно обслуженных заказов за текущую сессию:")
+        print("\nИстория успешно обслуженных заказов текущей игры:")
         for receipt in self.receipts:
             print(
                 f"Чек №{receipt.number}: {receipt.drink_name}, чашек: {receipt.quantity}; "
@@ -139,7 +147,7 @@ class CoffeeShop:
         return self.revenue - self.purchase_expenses
 
     def show_sales(self) -> None:
-        print("\nСтатистика продаж за текущую сессию:")
+        print("\nСтатистика продаж текущей игры:")
         print(f"Обслужено заказов: {self.served_orders}")
         print(f"Продано чашек: {self.sold_cups}")
         print(f"Выручка (валовые продажи, не прибыль): {self.revenue} руб.")
@@ -306,8 +314,100 @@ class CoffeeShop:
         print(f"Выручка (валовые продажи, не прибыль): {self.revenue} руб.")
 
 
-def main() -> None:
-    shop = CoffeeShop()
+def _record(value, keys):
+    if type(value) is not dict or set(value) != set(keys):
+        raise ValueError("Неверная структура сохранения.")
+    return value
+
+
+def _number(value, minimum=0):
+    if type(value) is not int or value < minimum:
+        raise ValueError("В сохранении нужны целые неотрицательные числа (количества и цены — положительные).")
+    return value
+
+
+def game_from_data(data) -> CoffeeShop:
+    """Проверить всё сохранение и создать независимую игру."""
+    _record(data, ("version", "state"))
+    if type(data["version"]) is not int or data["version"] != SAVE_VERSION:
+        raise ValueError("Неизвестная версия сохранения.")
+    state = _record(data["state"], (item.name for item in fields(CoffeeShop)))
+    scalar_names = ("budget", "visitors_invited", "revenue", "served_orders", "purchase_expenses")
+    values = {name: _number(state[name]) for name in scalar_names}
+    stock = _record(state["stock"], INGREDIENTS)
+    values["stock"] = {key: _number(amount) for key, amount in stock.items()}
+    order = state["current_order"]
+    if order is not None:
+        _record(order, ("drink", "quantity"))
+        if type(order["drink"]) is not str or order["drink"] not in RECIPES:
+            raise ValueError("Неизвестный напиток в заказе.")
+        order = Order(order["drink"], _number(order["quantity"], 1))
+    values["current_order"] = order
+    sales = _record(state["sales"], RECIPES)
+    values["sales"] = {}
+    for key, sale in sales.items():
+        _record(sale, ("cups", "revenue"))
+        values["sales"][key] = DrinkSales(_number(sale["cups"]), _number(sale["revenue"]))
+    if type(state["receipts"]) is not list:
+        raise ValueError("Неверная история чеков.")
+    receipts = []
+    totals = {key: DrinkSales() for key in RECIPES}
+    for index, raw in enumerate(state["receipts"], start=1):
+        _record(raw, (item.name for item in fields(Receipt)))
+        if (_number(raw["number"], 1) != index
+                or type(raw["drink"]) is not str or raw["drink"] not in RECIPES
+                or type(raw["drink_name"]) is not str or not raw["drink_name"].strip()):
+            raise ValueError("Неверные данные чека.")
+        receipt = Receipt(index, raw["drink"], raw["drink_name"],
+                          _number(raw["quantity"], 1), _number(raw["unit_price"], 1))
+        receipts.append(receipt)
+        totals[receipt.drink].cups += receipt.quantity
+        totals[receipt.drink].revenue += receipt.total
+    if (values["served_orders"] != len(receipts)
+            or values["revenue"] != sum(receipt.total for receipt in receipts)
+            or values["sales"] != totals
+            or values["visitors_invited"] < len(receipts) + (order is not None)):
+        raise ValueError("Статистика сохранения не согласуется с заказами и чеками.")
+    values["receipts"] = receipts
+    return CoffeeShop(**values)
+
+
+def save_game(shop: CoffeeShop, path=SAVE_PATH, *, overwrite=False) -> None:
+    """Записать проверенный JSON через временный файл рядом с сохранением."""
+    path = Path(path)
+    data = {"version": SAVE_VERSION, "state": asdict(shop)}
+    game_from_data(data)
+    if path.exists() and not overwrite:
+        raise FileExistsError("Сохранение уже существует. Нужно подтверждение перезаписи.")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                         prefix=".progress-", suffix=".tmp", delete=False) as handle:
+            temporary = Path(handle.name)
+            json.dump(data, handle, ensure_ascii=False, indent=2)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None and temporary.exists():
+            temporary.unlink()
+
+
+def load_game(path=SAVE_PATH) -> CoffeeShop:
+    path = Path(path)
+    if not path.exists():
+        raise FileNotFoundError("Файл сохранения не найден.")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (ValueError, UnicodeError, RecursionError) as error:
+        raise ValueError("Файл сохранения повреждён: нужен корректный JSON в UTF-8.") from error
+    return game_from_data(data)
+
+
+def main(shop: CoffeeShop | None = None) -> None:
+    if shop is None:
+        shop = CoffeeShop()
     drink_choices = {str(number): key for number, key in enumerate(RECIPES, start=4)}
     print("Добро пожаловать в Coffee Shop Simulator!")
     shop.show_status()
@@ -334,10 +434,38 @@ def main() -> None:
             print("14 — Статистика продаж")
             print("15 — Отказаться от текущего заказа")
             print("16 — История чеков")
-            print("0 — Выход (прогресс пока не сохраняется)")
+            print("17 — Сохранить игру")
+            print("18 — Загрузить игру")
+            print("0 — Выход (сохраните прогресс через пункт 17)")
             choice = input("Выберите действие: ").strip()
             if choice == "0":
                 break
+            if choice == "17":
+                try:
+                    overwrite = SAVE_PATH.exists()
+                    print(f"Файл сохранения: {SAVE_PATH}")
+                    if overwrite and input('Перезаписать сохранение? Введите «да»: ').strip().lower() != "да":
+                        print("Сохранение отменено.")
+                        continue
+                    save_game(shop, SAVE_PATH, overwrite=overwrite)
+                    print("Игра сохранена.")
+                except (OSError, ValueError) as error:
+                    print(f"Не удалось сохранить игру: {error}")
+                continue
+            if choice == "18":
+                print(f"Файл сохранения: {SAVE_PATH}")
+                if input('Заменить текущий прогресс сохранённой игрой? Введите «да»: ').strip().lower() != "да":
+                    print("Загрузка отменена. Текущая игра сохранена в памяти.")
+                    continue
+                try:
+                    loaded = load_game(SAVE_PATH)
+                except (OSError, ValueError) as error:
+                    print(f"Не удалось загрузить игру: {error}. Текущая игра не изменена.")
+                else:
+                    shop = loaded
+                    print("Игра загружена.")
+                    shop.show_status()
+                continue
             if choice == "1":
                 shop.show_status()
                 continue
@@ -437,7 +565,7 @@ def main() -> None:
                 continue
             ingredient = {"2": "coffee", "3": "milk"}.get(choice)
             if ingredient is None:
-                options = ", ".join(["0", "1", "2", "3", *drink_choices, "7", "8", "9", "10", "11", "12", "13", "14", "15", "16"])
+                options = ", ".join(["0", "1", "2", "3", *drink_choices, "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18"])
                 print(f"Выберите пункт меню: {options}.")
                 continue
             try:
@@ -454,7 +582,7 @@ def main() -> None:
                 shop.show_status()
     except (EOFError, KeyboardInterrupt):
         print()
-    print("До встречи! Прогресс этой сессии не сохранён.")
+    print("До встречи! Несохранённые изменения не записываются автоматически.")
 
 
 if __name__ == "__main__":
