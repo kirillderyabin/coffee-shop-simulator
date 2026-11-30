@@ -29,8 +29,15 @@ class SaveTests(unittest.TestCase):
 
     def menu(self, shop, inputs):
         output = StringIO()
+        answers = iter(inputs)
+
+        def answer(prompt):
+            if prompt == "Действие при выходе (1/2/3): ":
+                return "2"
+            return next(answers)
+
         with patch("main.SAVE_PATH", self.path):
-            with patch("builtins.input", side_effect=inputs):
+            with patch("builtins.input", side_effect=answer):
                 with redirect_stdout(output):
                     main(shop)
         return output.getvalue()

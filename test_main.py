@@ -1,11 +1,25 @@
 import unittest
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 from copy import deepcopy
 from dataclasses import FrozenInstanceError, replace
 from io import StringIO
 from unittest.mock import patch
 
 from main import CoffeeShop, Order, PurchaseNeed, Recipe, RECIPES, main
+
+
+@contextmanager
+def scripted_input(inputs):
+    """Старые игровые сценарии завершаются явным выходом без сохранения."""
+    answers = None if callable(inputs) else iter(inputs)
+
+    def answer(prompt):
+        if prompt == "Действие при выходе (1/2/3): ":
+            return "2"
+        return inputs(prompt) if callable(inputs) else next(answers)
+
+    with patch("builtins.input", side_effect=answer):
+        yield
 
 
 class PurchaseTests(unittest.TestCase):
@@ -155,7 +169,7 @@ class RecipeTests(unittest.TestCase):
 
     def test_existing_menu_numbers_and_cappuccino(self):
         output = StringIO()
-        with patch("builtins.input", side_effect=["2", "1", "3", "1", "4", "5", "6", "0"]):
+        with scripted_input(["2", "1", "3", "1", "4", "5", "6", "0"]):
             with redirect_stdout(output):
                 main()
         text = output.getvalue()
@@ -212,7 +226,7 @@ class AvailabilityTests(unittest.TestCase):
 
     def test_menu_opens_view_and_returns_to_menu(self):
         output = StringIO()
-        with patch("builtins.input", side_effect=["7", "2", "1", "7", "0"]):
+        with scripted_input(["7", "2", "1", "7", "0"]):
             with redirect_stdout(output):
                 main()
         text = output.getvalue()
@@ -267,7 +281,7 @@ class BatchTests(unittest.TestCase):
 
     def test_batch_menu_then_single_cup(self):
         output = StringIO()
-        with patch("builtins.input", side_effect=[
+        with scripted_input([
             "2", "1", "3", "1", "8", "5", "3", "4", "0",
         ]):
             with redirect_stdout(output):
@@ -286,7 +300,7 @@ class BatchTests(unittest.TestCase):
         ):
             with self.subTest(inputs=inputs):
                 output = StringIO()
-                with patch("builtins.input", side_effect=inputs):
+                with scripted_input(inputs):
                     with redirect_stdout(output):
                         main()
                 self.assertIn(message, output.getvalue())
@@ -356,7 +370,7 @@ class PurchasePlanTests(unittest.TestCase):
 
     def test_menu_plan_does_not_buy_or_prepare(self):
         output = StringIO()
-        with patch("builtins.input", side_effect=["9", "5", "3", "1", "0"]):
+        with scripted_input(["9", "5", "3", "1", "0"]):
             with redirect_stdout(output):
                 main()
         text = output.getvalue()
@@ -411,7 +425,7 @@ class BuyMissingTests(unittest.TestCase):
     def run_menu(self, shop, inputs):
         output = StringIO()
         with patch("main.CoffeeShop", return_value=shop):
-            with patch("builtins.input", side_effect=inputs):
+            with scripted_input(inputs):
                 with redirect_stdout(output):
                     main()
         return output.getvalue()
@@ -519,7 +533,7 @@ class VisitorTests(unittest.TestCase):
         shop = CoffeeShop()
         output = StringIO()
         with patch("main.CoffeeShop", return_value=shop):
-            with patch("builtins.input", side_effect=["12", "11", "12", "11", "0"]):
+            with scripted_input(["12", "11", "12", "11", "0"]):
                 with redirect_stdout(output):
                     main()
         text = output.getvalue()
@@ -625,7 +639,7 @@ class ServiceTests(unittest.TestCase):
         shop = CoffeeShop()
         output = StringIO()
         with patch("main.CoffeeShop", return_value=shop):
-            with patch("builtins.input", side_effect=[
+            with scripted_input([
                 "11", "13", "2", "1", "13", "13", "11", "12", "0",
             ]):
                 with redirect_stdout(output):
@@ -717,7 +731,7 @@ class SalesStatisticsTests(unittest.TestCase):
         shop = CoffeeShop(stock={"coffee": 250, "milk": 1000})
         output = StringIO()
         with patch("main.CoffeeShop", return_value=shop):
-            with patch("builtins.input", side_effect=["14", "11", "13", "14", "0"]):
+            with scripted_input(["14", "11", "13", "14", "0"]):
                 with redirect_stdout(output):
                     main()
         text = output.getvalue()
@@ -738,7 +752,7 @@ class DeclineOrderTests(unittest.TestCase):
     def run_menu(self, shop, inputs):
         output = StringIO()
         with patch("main.CoffeeShop", return_value=shop):
-            with patch("builtins.input", side_effect=inputs):
+            with scripted_input(inputs):
                 with redirect_stdout(output):
                     main()
         return output.getvalue()
@@ -782,7 +796,7 @@ class DeclineOrderTests(unittest.TestCase):
 
         choices = iter(["15", "0"])
         with patch("main.CoffeeShop", return_value=shop):
-            with patch("builtins.input", side_effect=answer):
+            with scripted_input(answer):
                 with redirect_stdout(output):
                     main()
         self.assertEqual(len(shown_when_prompted), 1)
@@ -864,7 +878,7 @@ class FinanceTests(unittest.TestCase):
         shop = CoffeeShop()
         before = deepcopy(shop)
         with patch("main.CoffeeShop", return_value=shop):
-            with patch("builtins.input", side_effect=["10", "5", "3", "нет", "0"]):
+            with scripted_input(["10", "5", "3", "нет", "0"]):
                 with redirect_stdout(StringIO()):
                     main()
         self.assertEqual(shop, before)
@@ -878,7 +892,7 @@ class FinanceTests(unittest.TestCase):
         before = deepcopy(shop)
         output = StringIO()
         with patch("main.CoffeeShop", return_value=shop):
-            with patch("builtins.input", side_effect=["14", "14", "0"]):
+            with scripted_input(["14", "14", "0"]):
                 with redirect_stdout(output):
                     main()
         self.assertEqual(shop, before)
@@ -956,7 +970,7 @@ class ReceiptTests(unittest.TestCase):
             before = deepcopy(shop)
             output = StringIO()
             with patch("main.CoffeeShop", return_value=shop):
-                with patch("builtins.input", side_effect=["16", "16", "0"]):
+                with scripted_input(["16", "16", "0"]):
                     with redirect_stdout(output):
                         main()
             self.assertEqual(shop, before)

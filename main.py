@@ -405,9 +405,26 @@ def load_game(path=SAVE_PATH) -> CoffeeShop:
     return game_from_data(data)
 
 
+def save_with_confirmation(shop: CoffeeShop) -> bool:
+    """Общий сценарий ручного сохранения и сохранения при выходе."""
+    try:
+        overwrite = SAVE_PATH.exists()
+        print(f"Файл сохранения: {SAVE_PATH}")
+        if overwrite and input('Перезаписать сохранение? Введите «да»: ').strip().lower() != "да":
+            print("Сохранение отменено.")
+            return False
+        save_game(shop, SAVE_PATH, overwrite=overwrite)
+    except (OSError, ValueError) as error:
+        print(f"Не удалось сохранить игру: {error}")
+        return False
+    print("Игра сохранена.")
+    return True
+
+
 def main(shop: CoffeeShop | None = None) -> None:
     if shop is None:
         shop = CoffeeShop()
+    saved_state = asdict(shop)
     drink_choices = {str(number): key for number, key in enumerate(RECIPES, start=4)}
     print("Добро пожаловать в Coffee Shop Simulator!")
     shop.show_status()
@@ -436,21 +453,23 @@ def main(shop: CoffeeShop | None = None) -> None:
             print("16 — История чеков")
             print("17 — Сохранить игру")
             print("18 — Загрузить игру")
-            print("0 — Выход (сохраните прогресс через пункт 17)")
+            print("0 — Выход")
             choice = input("Выберите действие: ").strip()
             if choice == "0":
-                break
+                if asdict(shop) == saved_state:
+                    break
+                print("Есть несохранённые изменения.")
+                print("1 — Сохранить и выйти; 2 — Выйти без сохранения; 3 — Остаться в игре")
+                answer = input("Действие при выходе (1/2/3): ").strip()
+                if answer == "2":
+                    break
+                if answer == "1" and save_with_confirmation(shop):
+                    break
+                print("Вы остались в игре.")
+                continue
             if choice == "17":
-                try:
-                    overwrite = SAVE_PATH.exists()
-                    print(f"Файл сохранения: {SAVE_PATH}")
-                    if overwrite and input('Перезаписать сохранение? Введите «да»: ').strip().lower() != "да":
-                        print("Сохранение отменено.")
-                        continue
-                    save_game(shop, SAVE_PATH, overwrite=overwrite)
-                    print("Игра сохранена.")
-                except (OSError, ValueError) as error:
-                    print(f"Не удалось сохранить игру: {error}")
+                if save_with_confirmation(shop):
+                    saved_state = asdict(shop)
                 continue
             if choice == "18":
                 print(f"Файл сохранения: {SAVE_PATH}")
@@ -463,6 +482,7 @@ def main(shop: CoffeeShop | None = None) -> None:
                     print(f"Не удалось загрузить игру: {error}. Текущая игра не изменена.")
                 else:
                     shop = loaded
+                    saved_state = asdict(shop)
                     print("Игра загружена.")
                     shop.show_status()
                 continue
