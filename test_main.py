@@ -3,6 +3,8 @@ from contextlib import contextmanager, redirect_stdout
 from copy import deepcopy
 from dataclasses import FrozenInstanceError, replace
 from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from main import CoffeeShop, Order, PurchaseNeed, Recipe, RECIPES, main
@@ -18,8 +20,10 @@ def scripted_input(inputs):
             return "2"
         return inputs(prompt) if callable(inputs) else next(answers)
 
-    with patch("builtins.input", side_effect=answer):
-        yield
+    with TemporaryDirectory() as directory:
+        with patch("main.SAVE_PATH", Path(directory) / "progress.json"):
+            with patch("builtins.input", side_effect=answer):
+                yield
 
 
 class PurchaseTests(unittest.TestCase):

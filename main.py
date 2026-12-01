@@ -421,12 +421,42 @@ def save_with_confirmation(shop: CoffeeShop) -> bool:
     return True
 
 
+def start_game() -> CoffeeShop:
+    """Предложить продолжение, только если файл уже существует."""
+    try:
+        exists = SAVE_PATH.exists()
+    except OSError as error:
+        print(f"Не удалось проверить сохранение: {error}. Начата новая игра.")
+        return CoffeeShop()
+    if not exists:
+        return CoffeeShop()
+    print(f"Найдено сохранение: {SAVE_PATH}")
+    while True:
+        choice = input("1 — Продолжить сохранённую игру; 2 — Начать новую: ").strip()
+        if choice == "2":
+            print("Начата новая игра. Прежнее сохранение не изменено.")
+            return CoffeeShop()
+        if choice == "1":
+            try:
+                loaded = load_game(SAVE_PATH)
+            except (OSError, ValueError) as error:
+                print(f"Не удалось продолжить игру: {error}. Начата новая игра; файл не изменён.")
+                return CoffeeShop()
+            print("Сохранённая игра продолжена.")
+            return loaded
+        print("Выберите 1 или 2.")
+
+
 def main(shop: CoffeeShop | None = None) -> None:
+    print("Добро пожаловать в Coffee Shop Simulator!")
     if shop is None:
-        shop = CoffeeShop()
+        try:
+            shop = start_game()
+        except (EOFError, KeyboardInterrupt):
+            print("\nЗапуск отменён. Сохранение не изменено.")
+            return
     saved_state = asdict(shop)
     drink_choices = {str(number): key for number, key in enumerate(RECIPES, start=4)}
-    print("Добро пожаловать в Coffee Shop Simulator!")
     shop.show_status()
     try:
         while True:
