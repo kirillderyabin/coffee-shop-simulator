@@ -372,26 +372,81 @@ def game_from_data(data) -> CoffeeShop:
     return CoffeeShop(**values)
 
 
+def backup_path(path) -> Path:
+    return Path(path).with_suffix(".backup.json")
+
+
+def _stage_save(path: Path, data, *, raw=False) -> Path:
+    """Подготовить файл полностью до замены основного файла или копии."""
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="wb" if raw else "w",
+                                         **({} if raw else {"encoding": "utf-8"}), dir=path.parent,
+                                         prefix=".progress-", suffix=".tmp", delete=False) as handle:
+            temporary = Path(handle.name)
+            if raw:
+                handle.write(data)
+            else:
+                json.dump(data, handle, ensure_ascii=False, indent=2)
+            handle.flush()
+            os.fsync(handle.fileno())
+        return temporary
+    except BaseException:
+        if temporary is not None and temporary.exists():
+            temporary.unlink()
+        raise
+
+
 def save_game(shop: CoffeeShop, path=SAVE_PATH, *, overwrite=False) -> None:
-    """Записать проверенный JSON через временный файл рядом с сохранением."""
+    """Сохранить JSON и предыдущую корректную версию с откатом при ошибке."""
     path = Path(path)
     data = {"version": SAVE_VERSION, "state": asdict(shop)}
     game_from_data(data)
-    if path.exists() and not overwrite:
+    exists = path.exists()
+    if exists and not overwrite:
         raise FileExistsError("Сохранение уже существует. Нужно подтверждение перезаписи.")
+    previous = None
+    if exists:
+        try:
+            load_game(path)
+        except ValueError:
+            # Некорректный основной файл не должен портить последнюю исправную копию.
+            pass
+        else:
+            previous = path.read_bytes()
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = None
+    backup = backup_path(path)
+    staged = []
     try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
-                                         prefix=".progress-", suffix=".tmp", delete=False) as handle:
-            temporary = Path(handle.name)
-            json.dump(data, handle, ensure_ascii=False, indent=2)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temporary, path)
+        new_save = _stage_save(path, data)
+        staged.append(new_save)
+        if previous is not None:
+            old_backup = None
+            if backup.exists():
+                old_backup = _stage_save(path, backup.read_bytes(), raw=True)
+                staged.append(old_backup)
+            new_backup = _stage_save(path, previous, raw=True)
+            staged.append(new_backup)
+            os.replace(new_backup, backup)
+            try:
+                os.replace(new_save, path)
+            except BaseException:
+                if old_backup is not None:
+                    try:
+                        os.replace(old_backup, backup)
+                    except OSError as error:
+                        # При повторной ошибке диска не удалять единственную старую копию.
+                        staged.remove(old_backup)
+                        raise OSError(f"Откат копии не выполнен. Прежняя копия сохранена в {old_backup}") from error
+                else:
+                    backup.unlink()
+                raise
+        else:
+            os.replace(new_save, path)
     finally:
-        if temporary is not None and temporary.exists():
-            temporary.unlink()
+        for temporary in staged:
+            if temporary.exists():
+                temporary.unlink()
 
 
 def load_game(path=SAVE_PATH) -> CoffeeShop:
@@ -483,6 +538,7 @@ def main(shop: CoffeeShop | None = None) -> None:
             print("16 — История чеков")
             print("17 — Сохранить игру")
             print("18 — Загрузить игру")
+            print("19 — Загрузить резервную копию")
             print("0 — Выход")
             choice = input("Выберите действие: ").strip()
             if choice == "0":
@@ -501,13 +557,14 @@ def main(shop: CoffeeShop | None = None) -> None:
                 if save_with_confirmation(shop):
                     saved_state = asdict(shop)
                 continue
-            if choice == "18":
-                print(f"Файл сохранения: {SAVE_PATH}")
+            if choice in ("18", "19"):
+                source = SAVE_PATH if choice == "18" else backup_path(SAVE_PATH)
+                print(f"Файл сохранения: {source}")
                 if input('Заменить текущий прогресс сохранённой игрой? Введите «да»: ').strip().lower() != "да":
                     print("Загрузка отменена. Текущая игра сохранена в памяти.")
                     continue
                 try:
-                    loaded = load_game(SAVE_PATH)
+                    loaded = load_game(source)
                 except (OSError, ValueError) as error:
                     print(f"Не удалось загрузить игру: {error}. Текущая игра не изменена.")
                 else:
@@ -615,7 +672,7 @@ def main(shop: CoffeeShop | None = None) -> None:
                 continue
             ingredient = {"2": "coffee", "3": "milk"}.get(choice)
             if ingredient is None:
-                options = ", ".join(["0", "1", "2", "3", *drink_choices, "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18"])
+                options = ", ".join(["0", "1", "2", "3", *drink_choices, "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19"])
                 print(f"Выберите пункт меню: {options}.")
                 continue
             try:
