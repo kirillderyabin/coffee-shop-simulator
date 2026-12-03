@@ -1,6 +1,9 @@
 from copy import deepcopy
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import tkinter as tk
 import unittest
+from unittest.mock import patch
 
 from gui import CoffeeShopApp
 from main import CoffeeShop
@@ -62,6 +65,89 @@ class GuiTests(unittest.TestCase):
         self.root.after(20, self.root.quit)
         self.root.mainloop()
         # tearDown через addCleanup закрывает настоящее окно.
+
+    def test_play_save_reopen_and_continue(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "progress.json"
+            app = CoffeeShopApp(self.root, save_path=path)
+            app.invite_button.invoke()
+            app.serve_button.invoke()
+            self.assertIn("Недостаточно кофе", app.message_text.get())
+            self.assertIsNotNone(app.shop.current_order)
+            app.buy_buttons["coffee"].invoke()
+            app.serve_button.invoke()
+            app.serve_button.invoke()
+            self.assertEqual(app.shop.stock["coffee"], 232)
+            self.assertEqual(app.budget_text.get(), "2 820 ₽")
+            self.assertIn("Выручка 120 ₽", app.sales_text.get())
+            self.assertEqual(len(app.receipts.get_children()), 1)
+            app.invite_button.invoke()
+            self.assertTrue(app.save())
+            restored_root = tk.Toplevel(self.root)
+            restored = CoffeeShopApp(restored_root, save_path=path)
+            with patch("gui.messagebox.askyesno", return_value=True):
+                restored.offer_continue()
+            self.assertEqual(restored.shop, app.shop)
+            self.assertIn("Латте", restored.order_text.get())
+            self.assertEqual(len(restored.receipts.get_children()), 1)
+            restored.buy_buttons["milk"].invoke()
+            restored.serve_button.invoke()
+            self.assertEqual(restored.shop.revenue, 520)
+            with patch("gui.messagebox.askyesno", return_value=True):
+                self.assertTrue(restored.save())
+                restored.load(backup=True)
+            self.assertEqual(restored.shop, app.shop)
+            self.assertEqual(len(restored.receipts.get_children()), 1)
+            with patch("gui.messagebox.askyesnocancel") as question:
+                restored.close()
+                question.assert_not_called()
+
+    def test_practice_and_decline_leave_sales_unchanged(self):
+        app = CoffeeShopApp(self.root)
+        app.invite_button.invoke()
+        order = app.shop.current_order
+        app.recipe.current(1)
+        app.quantity.set("abc")
+        app.prepare_button.invoke()
+        self.assertIn("целое", app.message_text.get())
+        app.quantity.set("2")
+        with patch("gui.messagebox.askyesno", return_value=False):
+            app.supply_button.invoke()
+            app.decline_button.invoke()
+        self.assertEqual(app.shop.budget, 3000)
+        with patch("gui.messagebox.askyesno", return_value=True):
+            app.supply_button.invoke()
+            app.prepare_button.invoke()
+            self.assertEqual(app.shop.current_order, order)
+            self.assertEqual(app.shop.stock, {"coffee": 214, "milk": 600})
+            app.decline_button.invoke()
+        self.assertIsNone(app.shop.current_order)
+        self.assertEqual(app.shop.receipts, [])
+        self.assertEqual(app.shop.revenue, 0)
+
+    def test_cancel_or_failed_save_and_load_keep_progress(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "progress.json"
+            path.write_text("invalid", encoding="utf-8")
+            app = CoffeeShopApp(self.root, save_path=path)
+            app.invite_button.invoke()
+            before = deepcopy(app.shop)
+            with patch("gui.messagebox.askyesno", return_value=True):
+                app.load()
+            self.assertIn("Не удалось загрузить", app.message_text.get())
+            with patch("gui.messagebox.askyesnocancel", return_value=None):
+                app.close()
+            with patch("gui.messagebox.askyesnocancel", return_value=True):
+                with patch("gui.messagebox.askyesno", return_value=False):
+                    app.close()
+                with patch("gui.messagebox.askyesno", return_value=True), patch(
+                    "gui.save_game", side_effect=OSError("ошибка записи")
+                ):
+                    app.close()
+            self.assertEqual(app.shop, before)
+            self.assertNotEqual(app.shop, app.saved_shop)
+            self.assertTrue(self.root.winfo_exists())
+            self.assertEqual(path.read_text(encoding="utf-8"), "invalid")
 
 
 if __name__ == "__main__":
