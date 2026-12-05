@@ -66,10 +66,11 @@ class GuiTests(unittest.TestCase):
         self.root.mainloop()
         # tearDown через addCleanup закрывает настоящее окно.
 
-    def test_play_save_reopen_and_continue(self):
+    def test_save_on_window_close_and_continue_order(self):
         with TemporaryDirectory() as folder:
             path = Path(folder) / "progress.json"
-            app = CoffeeShopApp(self.root, save_path=path)
+            first_window = tk.Toplevel(self.root)
+            app = CoffeeShopApp(first_window, save_path=path)
             app.invite_button.invoke()
             app.serve_button.invoke()
             self.assertIn("Недостаточно кофе", app.message_text.get())
@@ -82,21 +83,34 @@ class GuiTests(unittest.TestCase):
             self.assertIn("Выручка 120 ₽", app.sales_text.get())
             self.assertEqual(len(app.receipts.get_children()), 1)
             app.invite_button.invoke()
-            self.assertTrue(app.save())
+            expected = deepcopy(app.shop)
+            with patch("gui.messagebox.askyesnocancel", return_value=True) as save_on_exit:
+                first_window.tk.call(first_window.protocol("WM_DELETE_WINDOW"))
+            save_on_exit.assert_called_once()
+            self.assertFalse(first_window.winfo_exists())
+            self.assertTrue(path.is_file())
             restored_root = tk.Toplevel(self.root)
             restored = CoffeeShopApp(restored_root, save_path=path)
             with patch("gui.messagebox.askyesno", return_value=True):
                 restored.offer_continue()
-            self.assertEqual(restored.shop, app.shop)
+            self.assertEqual(restored.shop, expected)
             self.assertIn("Латте", restored.order_text.get())
             self.assertEqual(len(restored.receipts.get_children()), 1)
             restored.buy_buttons["milk"].invoke()
             restored.serve_button.invoke()
             self.assertEqual(restored.shop.revenue, 520)
+            self.assertEqual(restored.budget_text.get(), "3 120 ₽")
+            self.assertEqual(restored.stock_text["coffee"].get(), "196 г")
+            self.assertEqual(restored.stock_text["milk"].get(), "600 мл")
+            rows = [restored.receipts.item(row, "values") for row in restored.receipts.get_children()]
+            self.assertEqual(rows, [
+                ("1", "Эспрессо", "1", "120 ₽", "120 ₽"),
+                ("2", "Латте", "2", "200 ₽", "400 ₽"),
+            ])
             with patch("gui.messagebox.askyesno", return_value=True):
                 self.assertTrue(restored.save())
                 restored.load(backup=True)
-            self.assertEqual(restored.shop, app.shop)
+            self.assertEqual(restored.shop, expected)
             self.assertEqual(len(restored.receipts.get_children()), 1)
             with patch("gui.messagebox.askyesnocancel") as question:
                 restored.close()
